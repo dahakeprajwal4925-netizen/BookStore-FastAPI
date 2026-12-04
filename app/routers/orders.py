@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
-
 from app.database import get_db
-from app.schemas.order import OrderCreate, OrderResponse, OrderStatusUpdate
+
+
+from app.schemas.order import OrderCreate, OrderResponse, OrderStatusUpdate,OrderStatus
 from app.models.book import Book
 from app.models.order import Order
 from app.models.order_item import OrderItem
@@ -33,14 +34,12 @@ def get_order_by_id(order_id: int, db: Session = Depends(get_db)):
 
     return order
 
-
-@router.patch("/{order_id}/status")
+@router.patch("/{order_id}/status", response_model=OrderResponse)
 def update_order_status(
     order_id: int,
     status_data: OrderStatusUpdate,
     db: Session = Depends(get_db)
 ):
-
     order = db.query(Order).filter(Order.id == order_id).first()
 
     if not order:
@@ -49,53 +48,80 @@ def update_order_status(
             detail="Order not found"
         )
 
-    allowed_statuses = ["Pending", "Confirmed", "Shipped", "Delivered"]
+    current_status = order.status
+    new_status = status_data.status.value
 
-    if status_data.status not in allowed_statuses:
+    allowed_transitions = {
+        "Pending": ["Confirmed"],
+        "Confirmed": ["Shipped"],
+        "Shipped": ["Delivered"],
+        "Delivered": [],
+        "Cancelled": [],
+    }
+
+    if new_status not in allowed_transitions.get(current_status, []):
         raise HTTPException(
             status_code=400,
-            detail="Invalid order status"
+            detail=f"Cannot change order status from {current_status} to {new_status}"
         )
 
-    order.status = status_data.status
+    order.status = new_status
 
-    db.commit()
-    db.refresh(order)
+    try:
+        db.commit()
+        db.refresh(order)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Order status update failed due to a database error."
+        )
 
     return order
 
+
+
 @router.patch("/{order_id}/cancel", response_model=OrderResponse)
 def cancel_order(order_id: int, db: Session = Depends(get_db)):
-
     try:
-        # Find the order
         order = db.query(Order).filter(Order.id == order_id).first()
 
-        # Check if order exists
         if not order:
             raise HTTPException(
                 status_code=404,
                 detail="Order not found"
             )
 
-        # Check if already cancelled
-        if order.status == "Cancelled":
+        if order.status == OrderStatus.CANCELLED.value:
             raise HTTPException(
                 status_code=400,
                 detail="Order is already cancelled"
             )
 
-        # Restore book stock
+        if order.status not in [
+            OrderStatus.PENDING.value,
+            OrderStatus.CONFIRMED.value
+        ]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot cancel an order with status {order.status}"
+            )
+
+        # Restore stock for each book in the order
         for item in order.items:
             book = db.query(Book).filter(Book.id == item.book_id).first()
 
-            if book:
-                book.stock += item.quantity
+            if not book:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Book with ID {item.book_id} not found"
+                )
 
-        # Update order status
-        order.status = "Cancelled"
+            book.stock += item.quantity
 
-        # Save changes
+        # Mark the order as cancelled
+        order.status = OrderStatus.CANCELLED.value
+
         db.commit()
         db.refresh(order)
 
@@ -107,12 +133,10 @@ def cancel_order(order_id: int, db: Session = Depends(get_db)):
 
     except SQLAlchemyError:
         db.rollback()
-
         raise HTTPException(
             status_code=500,
             detail="Order cancellation failed due to a database error."
         )
-
 
 @router.post("/", response_model=OrderResponse, status_code=201)
 def create_order(order_data: OrderCreate, db: Session = Depends(get_db)):
@@ -124,7 +148,12 @@ def create_order(order_data: OrderCreate, db: Session = Depends(get_db)):
         # Check each requested book
         for item in order_data.items:
 
-            book = db.query(Book).filter(Book.id == item.book_id).first()
+            book = (
+                db.query(Book)
+                .filter(Book.id == item.book_id)
+                .with_for_update()
+                .first()
+            )
 
             if not book:
                 raise HTTPException(

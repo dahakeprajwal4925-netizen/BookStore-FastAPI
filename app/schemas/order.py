@@ -1,6 +1,18 @@
+
+
+
+from enum import Enum
 from pydantic import BaseModel, EmailStr, Field, model_validator
 from typing import List
 from datetime import datetime
+
+
+class OrderStatus(str, Enum):
+    PENDING = "Pending"
+    CONFIRMED = "Confirmed"
+    SHIPPED = "Shipped"
+    DELIVERED = "Delivered"
+    CANCELLED = "Cancelled"
 
 
 class OrderItemCreate(BaseModel):
@@ -39,7 +51,7 @@ class OrderResponse(BaseModel):
     phone: str
     address: str
     total_amount: float
-    status: str
+    status: OrderStatus
     created_at: datetime
     items: List[OrderItemResponse]
 
@@ -47,4 +59,4 @@ class OrderResponse(BaseModel):
         from_attributes = True
 
 class OrderStatusUpdate(BaseModel):
-    status: str
+    status: OrderStatus

@@ -1,31 +1,35 @@
-import httpx
-
-from fastapi import Request, HTTPException
-from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
-from app.routers import orders
 
 import os
-from dotenv import load_dotenv
 
-load_dotenv()
-from fastapi import FastAPI
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.routers import orders
 from app.routers.books import router as books_router
-from app.database import Base, engine
-from app.models import book
 
 
+# Load environment variables
+load_dotenv()
+
+
+# Create FastAPI application
 app = FastAPI(
     title="BookStore API",
     description="A Book Management REST API",
     version="1.0.0"
 )
+
+
+# Verification request schema
 class VerificationRequest(BaseModel):
     token: str
+
 
 # Session middleware
 app.add_middleware(
@@ -37,6 +41,7 @@ app.add_middleware(
     max_age=86400
 )
 
+
 # Frontend configuration
 templates = Jinja2Templates(directory="frontend/templates")
 
@@ -47,8 +52,8 @@ app.mount(
 )
 
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+
+# Register API routers
 app.include_router(
     books_router,
     prefix="/api/v1/books",
@@ -57,6 +62,17 @@ app.include_router(
 
 app.include_router(orders.router)
 
+
+# Health check endpoint
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "healthy",
+        "message": "BookStore API is running"
+    }
+
+
+# Verification page
 @app.get("/")
 async def verification_page(request: Request):
     return templates.TemplateResponse(
@@ -66,18 +82,21 @@ async def verification_page(request: Request):
     )
 
 
+# Session check endpoint
+@app.get("/session-check")
+async def session_check(request: Request):
+    return {
+        "human_verified": request.session.get("human_verified", False),
+        "session_exists": bool(request.session)
+    }
+
+
+# Human verification endpoint
 @app.post("/verify-human")
 async def verify_human(
     data: VerificationRequest,
     request: Request
 ):
-    @app.get("/session-check")
-    async def session_check(request: Request):
-        return {
-            "human_verified": request.session.get("human_verified", False),
-            "session_exists": bool(request.session)
-        }
-
     secret_key = os.getenv("TURNSTILE_SECRET_KEY")
 
     if not secret_key:
@@ -86,7 +105,7 @@ async def verify_human(
             detail="Turnstile secret key is not configured."
         )
 
-    # Ask Cloudflare to verify the token
+    # Verify token with Cloudflare
     async with httpx.AsyncClient() as client:
         response = await client.post(
             "https://challenges.cloudflare.com/turnstile/v0/siteverify",
@@ -100,7 +119,11 @@ async def verify_human(
 
     if result.get("success"):
         request.session["human_verified"] = True
-        return {"success": True, "message": "Verification successful"}
+
+        return {
+            "success": True,
+            "message": "Verification successful"
+        }
 
     return {
         "success": False,
@@ -108,14 +131,17 @@ async def verify_human(
     }
 
 
+# BookStore frontend page
 @app.get("/store")
 async def bookstore_page(request: Request):
     if not request.session.get("human_verified"):
-        return RedirectResponse(url="/", status_code=303)
+        return RedirectResponse(
+            url="/",
+            status_code=303
+        )
 
     return templates.TemplateResponse(
         request=request,
         name="bookstore.html",
         context={}
     )
-
