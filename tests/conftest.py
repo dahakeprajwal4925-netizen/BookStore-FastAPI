@@ -46,3 +46,46 @@ def client():
         yield test_client
 
     app.dependency_overrides.clear()
+
+
+import pytest
+
+from app.models.user import User
+from app.core.security import hash_password, create_access_token
+
+
+@pytest.fixture
+def authenticated_client(client):
+    # Create a test user
+    db = TestingSessionLocal()
+
+    test_user = User(
+        username="testuser",
+        email="test@example.com",
+        hashed_password=hash_password("TestPassword123")
+    )
+
+    db.add(test_user)
+    db.commit()
+    db.refresh(test_user)
+
+    user_id = test_user.id
+    db.close()
+
+    # Generate a JWT token for the test user
+    token = create_access_token(data={"sub": str(user_id)})
+
+    # Add the token to the client's request headers
+    client.headers.update({
+        "Authorization": f"Bearer {token}"
+    })
+
+    return client
+
+@pytest.fixture
+def db_session(client):
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

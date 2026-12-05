@@ -1,10 +1,15 @@
 
-
-
 from enum import Enum
-from pydantic import BaseModel, EmailStr, Field, model_validator
 from typing import List
 from datetime import datetime
+
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    model_validator,
+    ConfigDict
+)
 
 
 class OrderStatus(str, Enum):
@@ -32,7 +37,9 @@ class OrderCreate(BaseModel):
         book_ids = [item.book_id for item in self.items]
 
         if len(book_ids) != len(set(book_ids)):
-            raise ValueError("Duplicate book IDs are not allowed in one order")
+            raise ValueError(
+                "Duplicate book IDs are not allowed in one order"
+            )
 
         return self
 
@@ -55,8 +62,8 @@ class OrderResponse(BaseModel):
     created_at: datetime
     items: List[OrderItemResponse]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
 
 class OrderStatusUpdate(BaseModel):
     status: OrderStatus

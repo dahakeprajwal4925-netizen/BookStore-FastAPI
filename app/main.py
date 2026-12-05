@@ -12,8 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.routers import orders
 from app.routers.books import router as books_router
-
-
+from app.routers import auth
 # Load environment variables
 load_dotenv()
 
@@ -61,7 +60,7 @@ app.include_router(
 )
 
 app.include_router(orders.router)
-
+app.include_router(auth.router)
 
 # Health check endpoint
 @app.get("/health")

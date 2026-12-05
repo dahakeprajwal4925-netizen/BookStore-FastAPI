@@ -2,7 +2,7 @@
 import os
 
 from logging.config import fileConfig
-
+from app.models.user import User
 from alembic import context
 from dotenv import load_dotenv
 

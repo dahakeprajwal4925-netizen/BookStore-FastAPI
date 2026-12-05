@@ -6,4 +6,4 @@ __pycache__/
 
 # SQLite database
 *.db
-.env
+.pytest_cache/

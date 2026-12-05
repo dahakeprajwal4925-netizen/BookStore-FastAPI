@@ -1,30 +1,51 @@
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
+
 from app.database import get_db
-
-
-from app.schemas.order import OrderCreate, OrderResponse, OrderStatusUpdate,OrderStatus
+from app.schemas.order import (
+    OrderCreate,
+    OrderResponse,
+    OrderStatusUpdate,
+    OrderStatus
+)
 from app.models.book import Book
 from app.models.order import Order
 from app.models.order_item import OrderItem
+from app.models.user import User
+from app.core.dependencies import get_current_user
+
 
 router = APIRouter(
     prefix="/api/v1/orders",
     tags=["Orders"]
 )
 
-@router.get("/", response_model=list[OrderResponse])
-def get_all_orders(db: Session = Depends(get_db)):
 
-    orders = db.query(Order).order_by(Order.created_at.desc()).all()
+# 1. GET all orders (JWT required)
+@router.get("/", response_model=list[OrderResponse])
+def get_all_orders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    orders = db.query(Order).order_by(
+        Order.created_at.desc()
+    ).all()
 
     return orders
 
-@router.get("/{order_id}", response_model=OrderResponse)
-def get_order_by_id(order_id: int, db: Session = Depends(get_db)):
 
-    order = db.query(Order).filter(Order.id == order_id).first()
+# 2. GET order by ID (JWT required)
+@router.get("/{order_id}", response_model=OrderResponse)
+def get_order_by_id(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(Order).filter(
+        Order.id == order_id
+    ).first()
 
     if not order:
         raise HTTPException(
@@ -34,13 +55,18 @@ def get_order_by_id(order_id: int, db: Session = Depends(get_db)):
 
     return order
 
+
+# 3. UPDATE order status (JWT required)
 @router.patch("/{order_id}/status", response_model=OrderResponse)
 def update_order_status(
     order_id: int,
     status_data: OrderStatusUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
+    order = db.query(Order).filter(
+        Order.id == order_id
+    ).first()
 
     if not order:
         raise HTTPException(
@@ -62,7 +88,10 @@ def update_order_status(
     if new_status not in allowed_transitions.get(current_status, []):
         raise HTTPException(
             status_code=400,
-            detail=f"Cannot change order status from {current_status} to {new_status}"
+            detail=(
+                f"Cannot change order status from "
+                f"{current_status} to {new_status}"
+            )
         )
 
     order.status = new_status
@@ -70,6 +99,7 @@ def update_order_status(
     try:
         db.commit()
         db.refresh(order)
+
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
@@ -80,11 +110,17 @@ def update_order_status(
     return order
 
 
-
+# 4. CANCEL order (JWT required)
 @router.patch("/{order_id}/cancel", response_model=OrderResponse)
-def cancel_order(order_id: int, db: Session = Depends(get_db)):
+def cancel_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     try:
-        order = db.query(Order).filter(Order.id == order_id).first()
+        order = db.query(Order).filter(
+            Order.id == order_id
+        ).first()
 
         if not order:
             raise HTTPException(
@@ -109,7 +145,9 @@ def cancel_order(order_id: int, db: Session = Depends(get_db)):
 
         # Restore stock for each book in the order
         for item in order.items:
-            book = db.query(Book).filter(Book.id == item.book_id).first()
+            book = db.query(Book).filter(
+                Book.id == item.book_id
+            ).first()
 
             if not book:
                 raise HTTPException(
@@ -119,7 +157,7 @@ def cancel_order(order_id: int, db: Session = Depends(get_db)):
 
             book.stock += item.quantity
 
-        # Mark the order as cancelled
+        # Mark order as cancelled
         order.status = OrderStatus.CANCELLED.value
 
         db.commit()
@@ -138,9 +176,14 @@ def cancel_order(order_id: int, db: Session = Depends(get_db)):
             detail="Order cancellation failed due to a database error."
         )
 
-@router.post("/", response_model=OrderResponse, status_code=201)
-def create_order(order_data: OrderCreate, db: Session = Depends(get_db)):
 
+# 5. CREATE order (JWT required)
+@router.post("/", response_model=OrderResponse, status_code=201)
+def create_order(
+    order_data: OrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     try:
         total_amount = 0
         order_items = []
@@ -211,12 +254,10 @@ def create_order(order_data: OrderCreate, db: Session = Depends(get_db)):
         return new_order
 
     except HTTPException:
-        # Undo database changes if validation fails
         db.rollback()
         raise
 
     except SQLAlchemyError:
-        # Undo database changes if a database error occurs
         db.rollback()
 
         raise HTTPException(
