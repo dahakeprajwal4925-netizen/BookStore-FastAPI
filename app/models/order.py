@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime
+
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 
@@ -10,6 +11,14 @@ class Order(Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    # Link each order to the user who created it
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=True,
+        index=True
+    )
 
     customer_name = Column(String(100), nullable=False)
 
@@ -24,6 +33,9 @@ class Order(Base):
     status = Column(String(50), default="Pending")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # Relationship with User
+    user = relationship("User", back_populates="orders")
 
     # Relationship with OrderItem
     items = relationship(

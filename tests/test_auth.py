@@ -1,6 +1,6 @@
-
+import pytest
 from app.models.user import User
-
+from app.core.security import create_access_token
 
 def test_register_user(client):
     response = client.post(
@@ -219,3 +219,162 @@ def test_oauth2_token_inactive_user(client, db_session):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "User account is inactive"
+
+from app.core.dependencies import get_current_user, require_role
+from app.models.user import User
+from fastapi import HTTPException
+from unittest.mock import MagicMock
+
+
+def test_get_current_user_missing_sub():
+    db = MagicMock()
+
+    token = create_access_token(data={"role": "customer"})
+
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db)
+
+    assert exc.value.status_code == 401
+
+
+def test_get_current_user_invalid_user_id():
+    db = MagicMock()
+
+    token = create_access_token(data={"sub": "invalid-id"})
+
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db)
+
+    assert exc.value.status_code == 401
+
+
+def test_get_current_user_nonexistent_user():
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None
+
+    token = create_access_token(data={"sub": "999"})
+
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db)
+
+    assert exc.value.status_code == 401
+
+
+def test_get_current_user_inactive_user():
+    db = MagicMock()
+
+    inactive_user = User(
+        username="inactive",
+        email="inactive@example.com",
+        hashed_password="hashed-password",
+        role="customer",
+        is_active=False
+    )
+
+    db.query.return_value.filter.return_value.first.return_value = inactive_user
+
+    token = create_access_token(data={"sub": "1"})
+
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db)
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Inactive user"
+
+
+def test_require_role_forbidden():
+    customer = User(
+        username="customer",
+        email="customer@example.com",
+        hashed_password="hashed-password",
+        role="customer"
+    )
+
+    role_checker = require_role("admin")
+
+    with pytest.raises(HTTPException) as exc:
+        role_checker(current_user=customer)
+
+    assert exc.value.status_code == 403
+
+
+def test_require_role_allowed():
+    admin = User(
+        username="admin",
+        email="admin@example.com",
+        hashed_password="hashed-password",
+        role="admin"
+    )
+
+    role_checker = require_role("admin")
+
+    result = role_checker(current_user=admin)
+
+    assert result is admin
+
+# Test: Handle database failure during user registration
+def test_register_user_database_error(client, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    def mock_commit(self):
+        raise Exception("Database failure")
+
+    monkeypatch.setattr(Session, "commit", mock_commit)
+
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "newuser",
+            "email": "newuser@example.com",
+            "password": "NewPassword123"
+        }
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "User registration failed"
+# Test: Verify a valid JWT access token
+def test_verify_access_token():
+    from app.core.security import (
+        create_access_token,
+        verify_access_token
+    )
+
+    token = create_access_token(
+        data={"sub": "1", "role": "customer"}
+    )
+
+    payload = verify_access_token(token)
+
+    assert payload["sub"] == "1"
+    assert payload["role"] == "customer"
+
+
+
+# Test: Missing JWT secret key during application startup
+def test_missing_jwt_secret_key():
+    import os
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env.pop("JWT_SECRET_KEY", None)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+from unittest.mock import patch
+
+with patch("dotenv.load_dotenv"):
+    import app.core.security
+"""
+        ],
+        env=env,
+        capture_output=True,
+        text=True
+    )
+
+    assert result.returncode != 0
+    assert "JWT_SECRET_KEY is missing" in result.stderr

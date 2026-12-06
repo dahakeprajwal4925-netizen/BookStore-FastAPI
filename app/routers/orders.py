@@ -14,7 +14,7 @@ from app.models.book import Book
 from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.user import User
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, require_role
 
 
 router = APIRouter(
@@ -23,20 +23,25 @@ router = APIRouter(
 )
 
 
-# 1. GET all orders (JWT required)
+# 1. GET all orders
+# Admin: all orders
+# Customer: only their own orders
 @router.get("/", response_model=list[OrderResponse])
 def get_all_orders(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    orders = db.query(Order).order_by(
-        Order.created_at.desc()
-    ).all()
+    query = db.query(Order)
 
-    return orders
+    if current_user.role != "admin":
+        query = query.filter(Order.user_id == current_user.id)
+
+    return query.order_by(Order.created_at.desc()).all()
 
 
-# 2. GET order by ID (JWT required)
+# 2. GET order by ID
+# Admin: any order
+# Customer: only their own order
 @router.get("/{order_id}", response_model=OrderResponse)
 def get_order_by_id(
     order_id: int,
@@ -53,16 +58,23 @@ def get_order_by_id(
             detail="Order not found"
         )
 
+    if current_user.role != "admin" and order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
     return order
 
 
-# 3. UPDATE order status (JWT required)
+# 3. UPDATE order status
+# Admin only
 @router.patch("/{order_id}/status", response_model=OrderResponse)
 def update_order_status(
     order_id: int,
     status_data: OrderStatusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_role("admin"))
 ):
     order = db.query(Order).filter(
         Order.id == order_id
@@ -110,7 +122,9 @@ def update_order_status(
     return order
 
 
-# 4. CANCEL order (JWT required)
+# 4. CANCEL order
+# Customer: own order only
+# Admin: any eligible order
 @router.patch("/{order_id}/cancel", response_model=OrderResponse)
 def cancel_order(
     order_id: int,
@@ -123,6 +137,12 @@ def cancel_order(
         ).first()
 
         if not order:
+            raise HTTPException(
+                status_code=404,
+                detail="Order not found"
+            )
+
+        if current_user.role != "admin" and order.user_id != current_user.id:
             raise HTTPException(
                 status_code=404,
                 detail="Order not found"
@@ -157,7 +177,6 @@ def cancel_order(
 
             book.stock += item.quantity
 
-        # Mark order as cancelled
         order.status = OrderStatus.CANCELLED.value
 
         db.commit()
@@ -177,7 +196,8 @@ def cancel_order(
         )
 
 
-# 5. CREATE order (JWT required)
+# 5. CREATE order
+# Both customers and admins can create orders
 @router.post("/", response_model=OrderResponse, status_code=201)
 def create_order(
     order_data: OrderCreate,
@@ -210,7 +230,6 @@ def create_order(
                     detail=f"Insufficient stock for book: {book.title}"
                 )
 
-            # Calculate item price
             item_total = book.price * item.quantity
             total_amount += item_total
 
@@ -220,14 +239,15 @@ def create_order(
                 "price": book.price
             })
 
-        # Create order
+        # Create order and associate it with the logged-in user
         new_order = Order(
+            user_id=current_user.id,
             customer_name=order_data.customer_name,
             email=order_data.email,
             phone=order_data.phone,
             address=order_data.address,
             total_amount=total_amount,
-            status="Pending"
+            status=OrderStatus.PENDING.value
         )
 
         db.add(new_order)
@@ -247,7 +267,6 @@ def create_order(
 
             db.add(order_item)
 
-        # Save everything together
         db.commit()
         db.refresh(new_order)
 
@@ -259,7 +278,6 @@ def create_order(
 
     except SQLAlchemyError:
         db.rollback()
-
         raise HTTPException(
             status_code=500,
             detail="Order could not be created due to a database error."

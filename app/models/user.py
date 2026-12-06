@@ -1,5 +1,6 @@
 
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, func
+from sqlalchemy.orm import relationship
 
 from app.database import Base
 
@@ -15,6 +16,10 @@ class User(Base):
 
     hashed_password = Column(String(255), nullable=False)
 
+    orders = relationship("Order", back_populates="user")
+
+    role = Column(String(20), default="customer", nullable=False)
+
     is_active = Column(Boolean, default=True, nullable=False)
 
     created_at = Column(
@@ -22,4 +27,3 @@ class User(Base):
         server_default=func.now(),
         nullable=False
     )
-

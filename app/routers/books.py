@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models.book import Book as BookModel
 from app.models.user import User
 from app.schemas.book import BookCreate, BookResponse, BookUpdate
-from app.core.dependencies import get_current_user
+from app.core.dependencies import require_role
 
 router = APIRouter()
 
@@ -33,32 +33,23 @@ def get_all_books(
 ):
     query = db.query(BookModel)
 
-    # Search by title or author
     if search:
         query = query.filter(
             BookModel.title.ilike(f"%{search}%") |
             BookModel.author.ilike(f"%{search}%")
         )
 
-    # Filter by category
     if category:
         query = query.filter(
             BookModel.category.ilike(category)
         )
 
-    # Filter by minimum price
     if min_price is not None:
-        query = query.filter(
-            BookModel.price >= min_price
-        )
+        query = query.filter(BookModel.price >= min_price)
 
-    # Filter by maximum price
     if max_price is not None:
-        query = query.filter(
-            BookModel.price <= max_price
-        )
+        query = query.filter(BookModel.price <= max_price)
 
-    # Sorting
     sort_column = getattr(BookModel, sort_by)
 
     if order == "desc":
@@ -90,7 +81,7 @@ def get_book(
 
 
 # 3. POST: Create a new book
-# JWT AUTHENTICATION REQUIRED
+# ADMIN ONLY
 @router.post(
     "/",
     response_model=BookResponse,
@@ -99,7 +90,7 @@ def get_book(
 def create_book(
     book: BookCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_role("admin"))
 ):
     new_book = BookModel(**book.model_dump())
 
@@ -111,13 +102,13 @@ def create_book(
 
 
 # 4. PUT: Update complete book information
-# JWT AUTHENTICATION REQUIRED
+# ADMIN ONLY
 @router.put("/{book_id}", response_model=BookResponse)
 def update_book(
     book_id: int,
     updated_book: BookCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_role("admin"))
 ):
     book = db.query(BookModel).filter(
         BookModel.id == book_id
@@ -141,13 +132,13 @@ def update_book(
 
 
 # 5. PATCH: Update selected book information
-# JWT AUTHENTICATION REQUIRED
+# ADMIN ONLY
 @router.patch("/{book_id}", response_model=BookResponse)
 def partial_update_book(
     book_id: int,
     updated_data: BookUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_role("admin"))
 ):
     book = db.query(BookModel).filter(
         BookModel.id == book_id
@@ -171,12 +162,12 @@ def partial_update_book(
 
 
 # 6. DELETE: Delete a book
-# JWT AUTHENTICATION REQUIRED
+# ADMIN ONLY
 @router.delete("/{book_id}")
 def delete_book(
     book_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_role("admin"))
 ):
     book = db.query(BookModel).filter(
         BookModel.id == book_id

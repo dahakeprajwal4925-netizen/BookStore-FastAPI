@@ -26,11 +26,15 @@ router = APIRouter(
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED
 )
-def register_user(
-    user_data: UserCreate,
-    db: Session = Depends(get_db)
-):
-    # Check whether email already exists
+
+
+
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(
         User.email == user_data.email
     ).first()
@@ -41,20 +45,20 @@ def register_user(
             detail="Email is already registered"
         )
 
-    # Hash the password
     hashed_password = hash_password(user_data.password)
 
-    # Create user
     new_user = User(
         username=user_data.username,
         email=user_data.email,
-        hashed_password=hashed_password
+        hashed_password=hashed_password,
+        role="customer"
     )
 
     try:
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
+
     except Exception:
         db.rollback()
         raise HTTPException(
@@ -63,7 +67,6 @@ def register_user(
         )
 
     return new_user
-
 
 # LOGIN API
 @router.post("/login", response_model=Token)
